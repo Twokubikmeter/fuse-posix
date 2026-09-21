@@ -143,6 +143,10 @@ The `-c` or `--config` flag, followed by a valid path, overrides the directory f
 It will default to `./rucio-settings` if not set up via CLI.
 This is useful for un-the-fly config changes and tests.
 
+An example config folder is supplied in fuse_rucio_cfgs.zip. Extract the folder and start with 
+export RUCIOFS_SETTINGS_FILES_ROOT=/[path]/fuse_rucio_cfgs/
+./bin/rucio-fuse-main
+
 ## Extra Notes
 
 * This has been tested on CentOS7, ~~Mac OS X Mojave 10.14.6~~, and Ubuntu 18.04 LTS.

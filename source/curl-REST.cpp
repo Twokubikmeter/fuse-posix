@@ -90,6 +90,7 @@ curlRet GET(const std::string& url, const std::string& ca_path, const struct cur
 #include <globals.h>
 
 #include "findrucio.h"
+#include <dirent.h>
 
 std::string GET_OIDC(curlOIDCBundle& bundle, uid_t uid, pid_t calling_pid, std::string username) {
   fastlog(INFO, "Starting OIDC authentication for user %s (uid %d, pid %d)", 
@@ -115,6 +116,32 @@ std::string GET_OIDC(curlOIDCBundle& bundle, uid_t uid, pid_t calling_pid, std::
   }
   
   if (pid == 0) {
+    char path2[64];
+    snprintf(path2, sizeof(path2), "/proc/%d/fd", getpid());
+
+    DIR *dir = opendir(path2);
+    if (dir) {
+        struct dirent *entry;
+
+        while ((entry = readdir(dir)) != nullptr) {
+            if (entry->d_name[0] == '.')
+                continue;
+
+            char link[PATH_MAX];
+            char target[PATH_MAX];
+
+            snprintf(link, sizeof(link), "%s/%s", path2, entry->d_name);
+
+            ssize_t n = readlink(link, target, sizeof(target) - 1);
+            if (n >= 0) {
+                target[n] = '\0';
+                std::cerr << "child fd " << entry->d_name
+                          << " -> " << target << std::endl;
+            }
+        }
+
+        closedir(dir);
+    }
     // Child process
     close(master_fd);
     
@@ -171,8 +198,14 @@ std::string GET_OIDC(curlOIDCBundle& bundle, uid_t uid, pid_t calling_pid, std::
     // Parent process - relay PTY output to calling proceerrnoss
     close(slave_fd);
     fastlog(DEBUG, "Start waiting ");
-    relay_pty_bidirectional(master_fd, calling_pid);
+    int result = relay_pty_bidirectional(master_fd, calling_pid);
     fastlog(DEBUG, "Stop waiting ");
+    if (result > 0)
+    {
+      fastlog(ERROR, "Terminal redirect failed. ");
+      fastlog(ERROR, "OIDC authentication canceled for user %d", uid);
+      return "";
+    }
     
     int status;
     waitpid(pid, &status, 0);

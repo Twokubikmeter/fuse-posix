@@ -7,7 +7,7 @@
 
 using namespace fastlog;
 
-void relay_pty_bidirectional(int master_fd, pid_t calling_pid) {
+int relay_pty_bidirectional(int master_fd, pid_t calling_pid) {
   // Open calling process's stdin/stdout
   std::string stdin_path = "/proc/" + std::to_string(calling_pid) + "/fd/0";
   std::string stdout_path = "/proc/" + std::to_string(calling_pid) + "/fd/1";
@@ -22,7 +22,7 @@ void relay_pty_bidirectional(int master_fd, pid_t calling_pid) {
     if (calling_stdin >= 0) close(calling_stdin);
     if (calling_stdout >= 0) close(calling_stdout);
     if (calling_stderr >= 0) close(calling_stderr);
-    return;
+    return 1;
   }
   
   // Set master_fd to non-blocking
@@ -82,4 +82,5 @@ void relay_pty_bidirectional(int master_fd, pid_t calling_pid) {
   if (calling_stdin >= 0) close(calling_stdin);
   if (calling_stdout >= 0) close(calling_stdout);
   if (calling_stderr >= 0) close(calling_stderr);
+  return 0;
 }

@@ -107,7 +107,7 @@ rucio_download_info* rucio_download_wrapper(rucio_download_info& info){
       auto file_path = cache_path + "/" + filename;
       
       std::string did = scopename + ":" + filename;
-      std::string rucio_path = "/home/jansson/venv/rucio_venv/bin/rucio";
+      std::string rucio_path = "rucio";
       std::string new_cfg;
       try{
         new_cfg = copyConfig(*info.fserver_config, *info.temp_config_folder, info.username);

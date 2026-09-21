@@ -89,6 +89,7 @@ curlRet GET(const std::string& url, const std::string& ca_path, const struct cur
 #include "terminal-redirect.h"
 #include <globals.h>
 
+#include "findrucio.h"
 
 std::string GET_OIDC(curlOIDCBundle& bundle, uid_t uid, pid_t calling_pid, std::string username) {
   fastlog(INFO, "Starting OIDC authentication for user %s (uid %d, pid %d)", 
@@ -128,19 +129,23 @@ std::string GET_OIDC(curlOIDCBundle& bundle, uid_t uid, pid_t calling_pid, std::
       close(slave_fd);
     }
     
-    
-    // TODO: Find rucio - should work now that we're the user
-    //std::string rucio_path = find_rucio_executable();
-    std::string rucio_path = "/home/jansson/venv/rucio_venv/bin/rucio";
-    if (rucio_path.empty()) {
-      rucio_path = "/usr/bin/rucio";  // fallback
+    std::optional<std::filesystem::path> path = findRucio();
+    if (!path)
+    {
+      fastlog(ERROR, "Failed to find rucio: %s");
+      exit(1);
     }
+    auto rucio_path = path->string();
+
     std::string new_cfg;
     fastlog(INFO, "original config %s", bundle.config_file.c_str());
     fastlog(INFO, "temp folder %s", (*bundle.temp_config_folder).c_str());
     new_cfg = copyConfig(bundle.config_file, *bundle.temp_config_folder, username);
     
     
+        
+    fastlog(INFO, "Executing %s using %s", rucio_path.c_str(), new_cfg.c_str());
+
     const char *argv[] = {
       rucio_path.c_str(),
       "--config",
@@ -148,18 +153,26 @@ std::string GET_OIDC(curlOIDCBundle& bundle, uid_t uid, pid_t calling_pid, std::
       "whoami",
       nullptr
     };
-    
-    fastlog(INFO, "Executing %s using %s", rucio_path.c_str(), new_cfg.c_str());
     execv(rucio_path.c_str(), (char * const *)argv);
-    
     fastlog(ERROR, "Failed to execute rucio: %s", strerror(errno));
     exit(1);
+
+    /*std::string command = rucio_path + " --config " + new_cfg + " whoami ";*/
+    int system_return /*= system(command.data())*/;
+    
+    if (system_return != 0)
+    {
+      fastlog(ERROR, "Failed to execute rucio: %s", strerror(system_return));
+      exit(1);
+    }
+    exit(0);
   } 
   else {
-    // Parent process - relay PTY output to calling process
+    // Parent process - relay PTY output to calling proceerrnoss
     close(slave_fd);
-    
+    fastlog(DEBUG, "Start waiting ");
     relay_pty_bidirectional(master_fd, calling_pid);
+    fastlog(DEBUG, "Stop waiting ");
     
     int status;
     waitpid(pid, &status, 0);

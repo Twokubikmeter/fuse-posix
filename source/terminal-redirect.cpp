@@ -33,7 +33,7 @@ void relay_pty_bidirectional(int master_fd, pid_t calling_pid) {
   char buf[4096];
   ssize_t n;
   
-  fastlog(ERROR, "Relaying PTY output to calling process %d", calling_pid);
+  fastlog(DEBUG, "Relaying PTY output to calling process %d", calling_pid);
   
   while (1) {
     FD_ZERO(&readfds);
@@ -77,7 +77,7 @@ void relay_pty_bidirectional(int master_fd, pid_t calling_pid) {
     }
   }
   
-  fastlog(ERROR, "PTY relay completed");
+  fastlog(DEBUG, "PTY relay completed");
   
   if (calling_stdin >= 0) close(calling_stdin);
   if (calling_stdout >= 0) close(calling_stdout);

@@ -64,6 +64,6 @@ struct file_cache {
     }
 };
 
-static file_cache rucio_download_cache;
+inline file_cache rucio_download_cache;
 
 #endif //RUCIO_FUSE_POSIX_DOWNLOAD_CACHE_H

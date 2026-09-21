@@ -51,6 +51,7 @@ struct rucio_download_info{
     std::string fserver_name;
     std::string* fserver_config;
     std::string fdid;
+    std::string fpath;
     std::string* temp_config_folder;
     std::string::size_type fpos;
     std::string username;
@@ -61,6 +62,7 @@ struct rucio_download_info{
     explicit rucio_download_info(std::string did, const std::string& path, uid_t uid, pid_t calling_pid, std::string username) :
       fdid(std::move(did)),
       fserver_name(extract_server_name(path)),
+      fpath(path),
       username(std::move(username)){
       fpos = fdid.find_first_of(':');
       fserver_config = get_server_config(fserver_name);

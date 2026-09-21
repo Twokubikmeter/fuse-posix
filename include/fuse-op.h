@@ -186,6 +186,8 @@ static int rucio_readdir(const char *path, void *buffer, fuse_fill_dir_t filler,
   return 0;
 }
 
+std::mutex downloadmutex;
+
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 // This method is called when a file entity is opened
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -210,23 +212,33 @@ static int rucio_read(const char *path, char *buffer, size_t size, off_t offset,
   
   // If path is not a directory hendle the file
   if(not is_server_mountpoint(path) and not is_main_scope(path) and not rucio_is_container(path, uid, calling_pid, username)){
+    std::scoped_lock lock(downloadmutex);
     auto server_name = extract_server_name(path);
     auto did = get_did(path);
     std::string cache_root = rucio_cache_path + "/" + server_name + "/" + extract_scope(path);
     std::string cache_path = cache_root + "/" + extract_name(path);
 
-    fastlog(INFO, "line six"); // TODO: Remove
     // Check if file has been downloaded already and cached
-    // TODO: MAJN: Make sure to see if the file needs to be reloaded maybe. 
     if(not rucio_download_cache.is_cached(cache_path)) {
-
       auto ctx = fuse_get_context();
-
-      // If file is downloading avoid enqueue-ing it again
-      if(is_downloading(path)){
-        //printToPID(ctx->pid, "\nFile "+did+" @ "+server_name+" is not cached and already downloading!\n");
-        return -EINPROGRESS;
-
+      // Check if file has previously been downlaoded
+      if (std::filesystem::exists(cache_path)) {
+        FILE* file = std::fopen(cache_path.c_str(), "rb");
+        rucio_download_cache.add_file(cache_path, file);
+      } // If file is downloading avoid enqueue-ing it again
+      else if(is_downloading(path))
+      {
+        while (rucio_download_pipeline.downloaded.size() > 0)
+        {
+          auto downloaded = rucio_download_pipeline.downloaded.pinch();
+          set_downloaded(downloaded.fpath);
+          FILE* file = std::fopen(downloaded.full_cache_path().c_str(), "rb");
+          rucio_download_cache.add_file(downloaded.full_cache_path(), file);
+        }
+        if (is_downloading(path))
+        {
+          return -EINPROGRESS;
+        }
       // Otherwise download it
       } else {
         //printToPID(ctx->pid, "\nFile "+did+" @ "+server_name+" is not cached. Download started...\n");
@@ -236,14 +248,8 @@ static int rucio_read(const char *path, char *buffer, size_t size, off_t offset,
         // Notify the file is not there (yet)
         return -EAGAIN;
       }
-      fastlog(INFO, "line seven"); // TODO: Remove
-    } else {
-      set_downloaded(path);
     }
-    fastlog(INFO, "line eight"); // TODO: Remove
-  
     // Getting the file from cache and retrieving its size
-    // TODO: cache file sizes!
     FILE* file = rucio_download_cache.get_file(cache_path);
     off_t file_size = rucio_get_size(path, uid, calling_pid, username);
 

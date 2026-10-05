@@ -22,6 +22,7 @@ int main( int argc, char *argv[] )
   operations.getattr = rucio_getattr;
   operations.readdir = rucio_readdir;
   operations.read	= rucio_read;
+  operations.release = rucio_release;
   uid_t uid = getuid();
   std::string username = getpwuid(uid)->pw_name;
   pid_t calling_pid = getpid();

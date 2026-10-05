@@ -11,6 +11,7 @@ Authors:
 #define RUCIO_FUSE_POSIX_DOWNLOAD_CACHE_H
 
 #include <unordered_map>
+#include "thread_safe_container.h"
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 // This struct implements a did to local cache path mapping.
@@ -20,15 +21,17 @@ struct file_cache {
     ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
     // An unordered_map serving as local cache for open files as well
     ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-    std::unordered_map<std::string, FILE*> cache;
+    thread_safe_unordered_map<std::string, FILE*> cache;
 
     //TODO-or-NOT: here we can populate the cache at startup parsing all files in the cache root.
     file_cache() = default;
 
     ~file_cache(){
-      for(auto &file : cache){
-        if(file.second){
-          fclose(file.second);
+      auto keys = cache.keys();
+      for(auto key : keys){
+        {
+          fclose(cache[key]);
+          cache.erase(key);
         }
       }
     }
@@ -51,7 +54,7 @@ struct file_cache {
     // Registers a new file in the cache via file pointer
     ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
     bool add_file(const std::string& key, FILE* file){
-      cache[key] = file;
+      cache.emplace(key, file);
       return true;
     }
 
@@ -59,7 +62,7 @@ struct file_cache {
     // Registers a new file in the cache via the path string
     ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
     bool add_file(std::string key){
-      cache[key] = fopen(key.data(), "rb");
+      cache.emplace(key, fopen(key.data(), "rb"));
       return true;
     }
 };

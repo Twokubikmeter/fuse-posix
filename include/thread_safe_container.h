@@ -14,6 +14,17 @@ private:
     std::mutex lock;
 public:
 
+    std::vector<keytype> keys() const
+    {
+        std::scoped_lock(lock);
+        std::vector<keytype> keys;
+        for (const auto& pair : container)
+        {
+            keys.push_back(pair.first);
+        }
+        return keys;
+    }
+
     void set_value(keytype key, valuetype value)
     {
         std::scoped_lock(lock);

@@ -297,5 +297,15 @@ static int rucio_read(const char *path, char *buffer, size_t size, off_t offset,
   return -1;
 }
 
+static int rucio_release(const char *path, struct fuse_file_info *fi)
+{
+  fastlog(INFO, "Releasing file %s", path);
+  auto server_name = extract_server_name(path);
+  std::string cache_root = rucio_cache_path + "/" + server_name + "/" + extract_scope(path);
+  std::string cache_path = cache_root + "/" + extract_name(path);
+  rucio_download_cache.cache.erase(cache_path);
+  return 0;
+}
+
 
 #endif //RUCIO_FUSE_POSIX_OP_H

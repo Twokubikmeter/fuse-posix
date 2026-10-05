@@ -125,7 +125,6 @@ rucio_download_info* rucio_download_wrapper(rucio_download_info& info){
       fastlog(DEBUG, "Checking downloaded file...");
       auto file = fopen(file_path.data(), "rb");
       if (not file) {
-        fclose(file);
         fastlog(ERROR, "Failed file download! Passing over...");
         info.freturn_code = FILE_NOT_FOUND;
         info.fdownloaded = false;

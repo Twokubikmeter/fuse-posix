@@ -24,6 +24,8 @@ Authors:
 #include "curl-REST.h"
 #include <nlohmann/json.hpp>
 
+#include "thread_safe_container.h"
+
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 // Enumerator to define supported enum types
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -82,7 +84,7 @@ struct token_info{
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 struct rucio_server{
   connection_parameters rucio_conn_params;
-  std::map<uid_t, token_info> rucio_token_infos;
+  thread_safe_unordered_map<uid_t, token_info> rucio_token_infos;
   std::string config_file_path;
   std::string temp_config_folder;
 
@@ -103,7 +105,17 @@ struct rucio_server{
                rucio_token_infos(){}
 
   connection_parameters* get_params(){ return &rucio_conn_params; };
-  token_info* get_token(uid_t uid){ return &(rucio_token_infos[uid]); };
+  token_info const get_token(uid_t uid){ return rucio_token_infos[uid]; };
+  void set_token(uid_t uid, const token_info& token){ rucio_token_infos.set_value(uid, token); };
+
+  rucio_server& operator=(const rucio_server& other){
+    if (this != &other) {
+        this->rucio_conn_params = other.rucio_conn_params;
+        this->config_file_path = other.config_file_path;
+        this->temp_config_folder = other.temp_config_folder;
+    }
+    return *this;
+  };
 };
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -129,8 +141,9 @@ std::string* get_temp_config_folder(const std::string& server_name);
 // Methods to retrieve authentication information
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 curlx509Bundle* get_server_SSL_bundle(const std::string& server_name);
-curlOIDCBundle* get_server_OIDC_bundle(const std::string& server_name);
-token_info* get_server_token(const std::string& server_name, uid_t uid);
+curlOIDCBundle get_server_OIDC_bundle(const std::string& server_name);
+token_info get_server_token(const std::string& server_name, uid_t uid);
+void set_server_token(const std::string& server_name, uid_t uid, token_info token);
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 // Startup methods. Configuration file parser and permission checker.

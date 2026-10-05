@@ -40,6 +40,8 @@ std::string get_auth_name(auth_mode mode){
   }
 }
 
+
+// Is a static map so is thread safe. 
 std::unordered_map<std::string, rucio_server> rucio_server_map = {};
 std::vector<std::string> rucio_server_names;
 
@@ -72,12 +74,15 @@ std::string get_cfg_value(std::string& line){
   return line.substr(line.find('=') + 1);
 }
 
-curlOIDCBundle* get_server_OIDC_bundle(const std::string& server_name){
-  if(not server_exists(server_name)) return nullptr;
-
-  auto bundle = new curlOIDCBundle;
-  bundle->config_file = rucio_server_map[server_name].config_file_path;
-  bundle->temp_config_folder = get_temp_config_folder(server_name);
+curlOIDCBundle get_server_OIDC_bundle(const std::string& server_name){
+  if(not server_exists(server_name)) 
+  {
+    fastlog(ERROR, "get_server_OIDC_bundle failed, server %s does not exists", server_name.data());
+    throw new std::exception();
+  }
+  curlOIDCBundle bundle;
+  bundle.config_file = rucio_server_map[server_name].config_file_path;
+  bundle.temp_config_folder = get_temp_config_folder(server_name);
 
   std::ifstream settings_file;
   settings_file.open(rucio_server_map[server_name].config_file_path.data());
@@ -86,31 +91,31 @@ curlOIDCBundle* get_server_OIDC_bundle(const std::string& server_name){
   while (getline(settings_file, line)) {
 
     if (line.rfind("oidc_issuer", 0) == 0) {
-      bundle->oidc_issuer = get_cfg_value(line);
+      bundle.oidc_issuer = get_cfg_value(line);
     }
 
     if (line.rfind("oidc_scope", 0) == 0) {
-      bundle->oidc_scope = get_cfg_value(line);
+      bundle.oidc_scope = get_cfg_value(line);
     }
 
     if (line.rfind("oidc_audience", 0) == 0) {
-      bundle->oidc_audience = get_cfg_value(line);
+      bundle.oidc_audience = get_cfg_value(line);
     }
 
     if (line.rfind("oidc_polling", 0) == 0) {
-      bundle->oidc_polling = get_cfg_value(line);
+      bundle.oidc_polling = get_cfg_value(line);
     }
 
     if (line.rfind("auth_oidc_refresh_activate", 0) == 0) {
-      bundle->oidc_polling = get_cfg_value(line);
+      bundle.oidc_polling = get_cfg_value(line);
     }
 
     if (line.rfind("oidc_username", 0) == 0) {
-      bundle->oidc_username = get_cfg_value(line);
+      bundle.oidc_username = get_cfg_value(line);
     }
 
     if (line.rfind("oidc_password", 0) == 0) {
-      bundle->oidc_password = get_cfg_value(line);
+      bundle.oidc_password = get_cfg_value(line);
     }
 
   }
@@ -149,8 +154,26 @@ curlx509Bundle* get_server_SSL_bundle(const std::string& server_name){
 }
 
 // Returns token_info if found
-token_info* get_server_token(const std::string& server_name, uid_t uid){
-  return (server_exists(server_name)) ? rucio_server_map[server_name].get_token(uid) : nullptr;
+token_info get_server_token(const std::string& server_name, uid_t uid){
+  if (not server_exists(server_name)) {
+    return token_info();
+  }
+  if (not rucio_server_map[server_name].rucio_token_infos.exists(uid)) {
+    return token_info();
+  }
+  return rucio_server_map[server_name].get_token(uid);
+}
+
+void set_server_token(const std::string& server_name, uid_t uid, token_info token)
+{
+  if(server_exists(server_name))
+  {
+    rucio_server_map[server_name].set_token(uid, token); 
+  }
+  else
+  {
+    fastlog(ERROR, "set_server_token failed, server %s does not exists", server_name.data());
+  }
 }
 
 using namespace fastlog;
@@ -263,7 +286,7 @@ void parse_settings_cfg(uid_t uid, pid_t calling_pid, std::string username, std:
                   get_auth_name(srv.rucio_conn_params.rucio_auth_mode).data(),
                   srv.rucio_conn_params.ca_path.data());
 
-          rucio_server_map.emplace(std::make_pair(srv_name, srv));
+          rucio_server_map[srv_name] = srv;
 
           fastlog(INFO, "Validating server %s.", srv_name.data());
 

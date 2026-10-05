@@ -168,8 +168,6 @@ std::string GET_OIDC(curlOIDCBundle& bundle, uid_t uid, pid_t calling_pid, std::
     fastlog(INFO, "original config %s", bundle.config_file.c_str());
     fastlog(INFO, "temp folder %s", (*bundle.temp_config_folder).c_str());
     new_cfg = copyConfig(bundle.config_file, *bundle.temp_config_folder, username);
-    
-    
         
     fastlog(INFO, "Executing %s using %s", rucio_path.c_str(), new_cfg.c_str());
 
@@ -183,19 +181,10 @@ std::string GET_OIDC(curlOIDCBundle& bundle, uid_t uid, pid_t calling_pid, std::
     execv(rucio_path.c_str(), (char * const *)argv);
     fastlog(ERROR, "Failed to execute rucio: %s", strerror(errno));
     exit(1);
-
-    /*std::string command = rucio_path + " --config " + new_cfg + " whoami ";*/
-    int system_return /*= system(command.data())*/;
-    
-    if (system_return != 0)
-    {
-      fastlog(ERROR, "Failed to execute rucio: %s", strerror(system_return));
-      exit(1);
-    }
-    exit(0);
   } 
   else {
     // Parent process - relay PTY output to calling proceerrnoss
+    int status;
     close(slave_fd);
     fastlog(DEBUG, "Start waiting ");
     int result = relay_pty_bidirectional(master_fd, calling_pid);
@@ -204,12 +193,14 @@ std::string GET_OIDC(curlOIDCBundle& bundle, uid_t uid, pid_t calling_pid, std::
     {
       fastlog(ERROR, "Terminal redirect failed. ");
       fastlog(ERROR, "OIDC authentication canceled for user %d", uid);
+      kill(pid, SIGKILL);
+      waitpid(pid, &status, 0);
+      close(master_fd);
+      fastlog(ERROR, "returning empty token");
       return "";
     }
     
-    int status;
     waitpid(pid, &status, 0);
-    close(master_fd);
     
     if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) {
       fastlog(ERROR, "OIDC authentication failed for user %d", uid);

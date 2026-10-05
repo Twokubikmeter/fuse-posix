@@ -38,11 +38,19 @@ using namespace fastlog;
 // This is the method which renders the posix namespace and set the file/dir permissions
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 static int rucio_getattr (const char *path, struct stat *st){
-  if (is_hidden(path)) return 0;
+  if (is_hidden(path))
+  {
+    fastlog(DEBUG, "returning from rucio_getattr");
+    return 0;
+  }
 
-  if (is_mac_specific(path)) return 0;
+  if (is_mac_specific(path))
+  {
+    fastlog(DEBUG, "returning from rucio_getattr");
+    return 0;
+  }
 
-  fastlog(DEBUG,"Handling this path: %s", path);
+  fastlog(DEBUG,"Handling this path: %s in rucio_getattr", path);
   struct fuse_context *ctx = fuse_get_context();
   uid_t uid = ctx->uid;
   pid_t calling_pid = ctx->pid;
@@ -53,7 +61,8 @@ static int rucio_getattr (const char *path, struct stat *st){
     auto authenticationResult = authenticate_user(path, uid, calling_pid, username);
     if (authenticationResult != TOKEN_OK)
     {
-      fastlog(INFO, "line three");
+      fastlog(INFO, "access denied to %s", username.c_str());
+      fastlog(DEBUG, "returning from rucio_getattr");
       return -EACCES;
     }
   }
@@ -73,6 +82,7 @@ static int rucio_getattr (const char *path, struct stat *st){
 
     if(not server_exists(server_short_name)){
       fastlog(ERROR, "Server %s doesn't exist.", server_short_name.data());
+      fastlog(DEBUG, "returning from rucio_getattr");
       return -ENOENT;
     }
 
@@ -87,6 +97,7 @@ static int rucio_getattr (const char *path, struct stat *st){
 
     if(not scope_exists(server_short_name, scope, uid, calling_pid, username)){ 
       fastlog(ERROR, "Scope %s at server %s doesn't exist.", scope.data(), server_short_name.data());
+      fastlog(DEBUG, "returning from rucio_getattr");
       return -ENOENT;
     }
 
@@ -108,6 +119,7 @@ static int rucio_getattr (const char *path, struct stat *st){
     st->st_nlink = 1;
     st->st_size = rucio_get_size(path, uid, calling_pid, username);
   }
+  fastlog(DEBUG, "returning from rucio_getattr");
 	return 0;
 }
 
@@ -127,16 +139,22 @@ static int rucio_readdir(const char *path, void *buffer, fuse_fill_dir_t filler,
   pid_t calling_pid = ctx->pid;
   std::string username = getpwuid(uid)->pw_name;
   std::cout << "call from " << username << " " << calling_pid << " in rucio_readdir" << std::endl; // TODO: Remove
-  fastlog(DEBUG,"Handling this path: %s", path);
+  fastlog(DEBUG,"Handling this path: %s in rucio_readdir", path);
   if ( !is_root_path(path) ) {
     auto authenticationResult = authenticate_user(path, uid, calling_pid, username);
     if (authenticationResult != TOKEN_OK)
     {
+      fastlog(INFO, "access denied to %s", username);
+      fastlog(DEBUG, "returning from rucio_readdir");
       return -EACCES;
     }
   }
 
-  if (is_hidden(path)) return 0;
+  if (is_hidden(path)) 
+  {
+    fastlog(DEBUG, "returning from rucio_readdir");
+    return 0;
+  }
 
   // At root path just render all the servers
   if (is_root_path(path))	{
@@ -145,6 +163,7 @@ static int rucio_readdir(const char *path, void *buffer, fuse_fill_dir_t filler,
     for(auto const& server : servers){
       filler(buffer, server.data(), nullptr, 0 );
     }
+    fastlog(DEBUG, "returning from rucio_readdir");
     return finalize_filler(buffer, filler);
 
 	}	else {
@@ -157,6 +176,7 @@ static int rucio_readdir(const char *path, void *buffer, fuse_fill_dir_t filler,
       for(auto const& scope : scopes){
         filler(buffer, scope.data(), nullptr, 0 );
       }
+      fastlog(DEBUG, "returning from rucio_readdir");
       return finalize_filler(buffer, filler);
 
 	  } else {
@@ -167,6 +187,7 @@ static int rucio_readdir(const char *path, void *buffer, fuse_fill_dir_t filler,
         for(auto const& did : dids){
           filler(buffer, did.name.data(), nullptr, 0 );
         }
+        fastlog(DEBUG, "returning from rucio_readdir");
         return finalize_filler(buffer, filler);
 
       // Otherwise, if a container (or a dataset), list its dids
@@ -179,10 +200,12 @@ static int rucio_readdir(const char *path, void *buffer, fuse_fill_dir_t filler,
         for(auto const& did : container_dids){
           filler(buffer, did.name.data(), nullptr, 0 );
         }
+        fastlog(DEBUG, "returning from rucio_readdir");
         return finalize_filler(buffer, filler);
       }
     }
 	}
+  fastlog(DEBUG, "returning from rucio_readdir");
   return 0;
 }
 
@@ -193,7 +216,7 @@ std::mutex downloadmutex;
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 static int rucio_read(const char *path, char *buffer, size_t size, off_t offset, struct fuse_file_info *fi)
 {
-  fastlog(DEBUG,"Handling this path: %s", path);
+  fastlog(DEBUG,"Handling this path: %s in rucio_read", path);
   struct fuse_context *ctx = fuse_get_context();
   uid_t uid = ctx->uid;
   pid_t calling_pid = ctx->pid;
@@ -203,7 +226,7 @@ static int rucio_read(const char *path, char *buffer, size_t size, off_t offset,
     auto authenticationResult = authenticate_user(path, uid, calling_pid, username);
     if (authenticationResult != TOKEN_OK)
     {
-      fastlog(INFO, "line four"); // TODO: Remove
+      fastlog(DEBUG, "returning from rucio_read");
       return -EACCES;
     }
   }
@@ -237,6 +260,7 @@ static int rucio_read(const char *path, char *buffer, size_t size, off_t offset,
         }
         if (is_downloading(path))
         {
+          fastlog(DEBUG, "returning from rucio_read");
           return -EINPROGRESS;
         }
       // Otherwise download it
@@ -246,6 +270,7 @@ static int rucio_read(const char *path, char *buffer, size_t size, off_t offset,
         rucio_download_pipeline.append_new_download(rucio_download_info(did, path, uid, calling_pid, username));
         set_downloading(path);
         // Notify the file is not there (yet)
+        fastlog(DEBUG, "returning from rucio_read");
         return -EAGAIN;
       }
     }
@@ -255,16 +280,20 @@ static int rucio_read(const char *path, char *buffer, size_t size, off_t offset,
 
     fastlog(INFO, "line nine"); // TODO: Remove
     // Avoid going over end of file
-    if (offset > file_size) return 0;
+    if (offset > file_size)
+    {
+      fastlog(DEBUG, "returning from rucio_read");
+      return 0;
+    }
 
     fastlog(INFO, "line ten"); // TODO: Remove
     // Apply offset to file and fread into buffer the requested number of bytes
     fseeko(file, offset, SEEK_SET);
-    fastlog(INFO, "line eleven"); // TODO: Remove
     fread(buffer, sizeof(char), size, file);
-    fastlog(INFO, "line twelve"); // TODO: Remove
+    fastlog(DEBUG, "returning from rucio_read");
     return std::min(size , (size_t)(file_size - offset));
   }
+  fastlog(DEBUG, "returning from rucio_read");
   return -1;
 }
 

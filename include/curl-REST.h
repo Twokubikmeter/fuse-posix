@@ -81,7 +81,7 @@ struct curlOIDCBundle{
     std::string oidc_audience = "rucio";
     std::string oidc_scope = "openid profile";
     std::string oidc_polling = "true";
-    const std::string auth_oidc_refresh_activate = "true";
+    std::string auth_oidc_refresh_activate = "true";
     std::string oidc_username;
     std::string oidc_password;
     std::string config_file;

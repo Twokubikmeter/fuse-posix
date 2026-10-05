@@ -28,17 +28,44 @@ bool rucio_ping(const std::string& short_server_name){
 
 void* GET_OIDC_wrapper(void* args)
 {
+  fastlog(DEBUG, "GET_OIDC_wrapper: Starting thread for GET_OIDC");
   void** argarray = reinterpret_cast<void**>(args);
-  curlOIDCBundle* bundle = reinterpret_cast<curlOIDCBundle*>(argarray[0]);
+  curlOIDCBundle* bundle_p = reinterpret_cast<curlOIDCBundle*>(argarray[0]);
+  curlOIDCBundle bundle = *bundle_p;
+  delete bundle_p;
+  fastlog(DEBUG, "deleted bundle pointer");
+  fastlog(DEBUG, "%s %s %s %s %s %s %s", bundle.oidc_issuer.data(), bundle.oidc_audience.data(), bundle.oidc_scope.data(),
+          bundle.oidc_polling.data(), bundle.auth_oidc_refresh_activate.data(), bundle.config_file.data(), bundle.temp_config_folder->data());
 
-  uid_t* uid = reinterpret_cast<uid_t*>(argarray[1]);
-  pid_t* calling_pid = reinterpret_cast<pid_t*>(argarray[2]);
-  std::string* username = reinterpret_cast<std::string*>(argarray[3]);
-  token_info* token_info_p = reinterpret_cast<token_info*>(argarray[4]);
-  std::string* short_server_name = reinterpret_cast<std::string*>(argarray[5]);
-  std::string token = GET_OIDC(*bundle, *uid, *calling_pid, *username);
+  uid_t* uid_p = reinterpret_cast<uid_t*>(argarray[1]);
+  fastlog(DEBUG, "reading uid_p: %d", uid_p);
+  uid_t uid = *uid_p;
+  fastlog(DEBUG, "deleting uid_p: %d", uid_p);
+  delete uid_p;
+  fastlog(DEBUG, "deleted uid pointer");  
+
+  pid_t* calling_pid_p = reinterpret_cast<pid_t*>(argarray[2]);
+  pid_t calling_pid = *calling_pid_p;
+  delete calling_pid_p;
+  fastlog(DEBUG, "deleted calling_pid pointer");
+
+  std::string* username_p = reinterpret_cast<std::string*>(argarray[3]);
+  std::string username = *username_p;
+  delete username_p;
+  fastlog(DEBUG, "deleted username pointer");
+
+  std::string* short_server_name_p = reinterpret_cast<std::string*>(argarray[4]);
+  std::string short_server_name = *short_server_name_p;
+  delete short_server_name_p;
+  fastlog(DEBUG, "deleted short_server_name pointer");
+
+  delete[] argarray;
+  fastlog(DEBUG, "Released memory for thread arguments");
+
+  std::string token = GET_OIDC(bundle, uid, calling_pid, username);
   if (token.length() == 0)
   {
+    fastlog(ERROR, "got an empty token"); //TODO: decide if I want a trace here. 
     pthread_exit(NULL);
   }
   long exp = get_token_expiry(token);
@@ -47,29 +74,53 @@ void* GET_OIDC_wrapper(void* args)
   strftime(localTimeString, sizeof(localTimeString), "%a %Y-%m-%d %H:%M:%S %Z", localtime(&exp));
   strftime(utcTimeString, sizeof(utcTimeString), "%a %Y-%m-%d %H:%M:%S %Z", gmtime(&exp));
 
-  fastlog(INFO, "Fetched token for %s", short_server_name->data());
-  fastlog(INFO,"Expiration (epoch):  %i", exp);
-  fastlog(INFO,"Expiration (human):  %s", localTimeString);
-  fastlog(INFO,"Expiration UTC (human)  %s", utcTimeString);
+  fastlog(INFO, "Fetched token for %s", short_server_name.data());
+  fastlog(INFO, "Expiration (epoch):  %i", exp);
+  fastlog(INFO, "Expiration (human):  %s", localTimeString);
+  fastlog(INFO, "Expiration UTC (human)  %s", utcTimeString);
 
-  token_info_p->conn_token = (strlen(token.data())>0) ? token : rucio_invalid_token;
-  token_info_p->conn_token_exp = *gmtime(&exp);
-  token_info_p->conn_token_exp_epoch = exp;
+  token_info token_info_p;
+  token_info_p.conn_token = (strlen(token.data())>0) ? token : rucio_invalid_token;
+  token_info_p.conn_token_exp = *gmtime(&exp);
+  token_info_p.conn_token_exp_epoch = exp;
+  rucio_server_map[short_server_name].set_token(uid, token_info_p);
+
   pthread_exit(NULL);
 }
 
-std::string GET_OIDC_ASYNC(curlOIDCBundle& bundle, uid_t uid, pid_t calling_pid, std::string username, std::string short_server_name, token_info* token_info) {
-  fastlog(INFO, "Spliting of process for user %s (uid %d, pid %d)", 
-          username.c_str(), uid, calling_pid);
-  pid_t pid; 
-  void* args[6] = {&bundle, &uid, &calling_pid, &username, token_info, &short_server_name};
-  pthread_t child;
-  int result = pthread_create(&child, NULL, GET_OIDC_wrapper, args);
-  if (result) {
-    fastlog(ERROR, "return code from pthread_create() is %d\n", result);
-  }
+  std::string GET_OIDC_ASYNC(curlOIDCBundle& bundle, uid_t uid, pid_t calling_pid, std::string username, std::string short_server_name) {
+    fastlog(INFO, "Spliting of process for user %s (uid %d, pid %d)", 
+            username.c_str(), uid, calling_pid);
+    pid_t pid; 
 
-  return "";
+    curlOIDCBundle* new_bundle = new(curlOIDCBundle);
+    *new_bundle = bundle;
+
+    uid_t* new_uid = new(uid_t);
+    fastlog(DEBUG, "Created new uid pointer with value %d", new_uid);
+    *new_uid = uid;
+    fastlog(DEBUG, "Created new uid pointer with value %d", new_uid);
+    pid_t* new_calling_pid = new(pid_t);
+    *new_calling_pid = calling_pid;
+    std::string* new_username = new(std::string);
+    *new_username = username;
+    std::string* new_short_server_name = new(std::string);
+    *new_short_server_name = short_server_name;
+
+    void** args = new void*[5];
+    args[0] = new_bundle;
+    args[1] = new_uid;
+    args[2] = new_calling_pid;
+    args[3] = new_username;
+    args[4] = new_short_server_name;
+
+    pthread_t child;
+    int result = pthread_create(&child, NULL, GET_OIDC_wrapper, args);
+    if (result) {
+      fastlog(ERROR, "return code from pthread_create() is %d\n", result);
+    }
+
+    return "";
 }
 
 
@@ -82,25 +133,20 @@ int rucio_get_auth_token_oidc(const std::string& short_server_name, uid_t uid, p
     return SERVER_NOT_LOADED;
   }
 
-  curlOIDCBundle* bundle = get_server_OIDC_bundle(short_server_name);
+  curlOIDCBundle bundle = get_server_OIDC_bundle(short_server_name);
   std::string token;
   if (async){
-    token = GET_OIDC_ASYNC(*bundle, uid, calling_pid, username, short_server_name, get_server_token(short_server_name, uid));
+    token = GET_OIDC_ASYNC(bundle, uid, calling_pid, username, short_server_name);
   }
   else {
-    token = GET_OIDC(*bundle, uid, calling_pid, username);
+    token = GET_OIDC(bundle, uid, calling_pid, username);
   }
   if (token.length() == 0)
   {
     return TOKEN_ERROR;
   }
 
-  auto token_info = get_server_token(short_server_name, uid);
-
-  if(not token_info){
-    fastlog(ERROR,"Server %s didn't provide token. Aborting!", short_server_name.data());
-    return TOKEN_ERROR;
-  }
+  token_info token_info;
 
   long exp = get_token_expiry(token);
   char localTimeString[80];
@@ -109,14 +155,16 @@ int rucio_get_auth_token_oidc(const std::string& short_server_name, uid_t uid, p
   strftime(utcTimeString, sizeof(utcTimeString), "%a %Y-%m-%d %H:%M:%S %Z", gmtime(&exp));
 
   fastlog(INFO, "Fetched token for %s", short_server_name.data());
-  fastlog(INFO,"Expiration (epoch):  %i", exp);
-  fastlog(INFO,"Expiration (human):  %s", localTimeString);
-  fastlog(INFO,"Expiration UTC (human)  %s", utcTimeString);
+  fastlog(INFO, "Expiration (epoch):  %i", exp);
+  fastlog(INFO, "Expiration (human):  %s", localTimeString);
+  fastlog(INFO, "Expiration UTC (human)  %s", utcTimeString);
 
-  token_info->conn_token = (strlen(token.data())>0) ? token : rucio_invalid_token;
+  token_info.conn_token = (strlen(token.data())>0) ? token : rucio_invalid_token;
 
-  token_info->conn_token_exp = *gmtime(&exp);
-  token_info->conn_token_exp_epoch = exp;
+  token_info.conn_token_exp = *gmtime(&exp);
+  token_info.conn_token_exp_epoch = exp;
+
+  rucio_server_map[short_server_name].set_token(uid, token_info);
 
   return TOKEN_OK;
 }
@@ -152,7 +200,7 @@ int rucio_get_auth_token_userpass(const std::string& short_server_name, uid_t ui
   auto conn_params = get_server_params(short_server_name);
 
   if(not conn_params){
-    fastlog(ERROR,"Server %s not found. Aborting!", short_server_name.data());
+    fastlog(ERROR, "Server %s not found. Aborting!", short_server_name.data());
     return SERVER_NOT_LOADED;
   }
 
@@ -192,20 +240,17 @@ int rucio_get_auth_token_userpass(const std::string& short_server_name, uid_t ui
     }
   }
 
-  auto token_info = get_server_token(short_server_name, uid);
+  token_info token_info;
 
-  if(not token_info){
-    fastlog(ERROR,"Server %s didn't provide token. Aborting!", short_server_name.data());
-    return TOKEN_ERROR;
-  }
-
-  token_info->conn_token = (strlen(token.data())>0) ? token : rucio_invalid_token;
+  token_info.conn_token = (strlen(token.data())>0) ? token : rucio_invalid_token;
 
   expire_time_string = (strlen(expire_time_string.data())>0) ? expire_time_string : rucio_default_exp;
-  strptime(expire_time_string.data(), "%a, %d %b %Y %H:%M:%S",&token_info->conn_token_exp);
+  strptime(expire_time_string.data(), "%a, %d %b %Y %H:%M:%S",&token_info.conn_token_exp);
   char UTC[] = {'U','T','C'};
-  token_info->conn_token_exp.tm_zone = UTC;
-  token_info->conn_token_exp_epoch = mktime(&token_info->conn_token_exp) - timezone;
+  token_info.conn_token_exp.tm_zone = UTC;
+  token_info.conn_token_exp_epoch = mktime(&token_info.conn_token_exp) - timezone;
+
+  rucio_server_map[short_server_name].set_token(uid, token_info);
 
   return TOKEN_OK;
 }
@@ -217,7 +262,7 @@ int rucio_get_auth_token_x509(const std::string& short_server_name, uid_t uid, p
   auto conn_params = get_server_params(short_server_name);
 
   if(not conn_params){
-    fastlog(ERROR,"Server %s not found. Aborting!", short_server_name.data());
+    fastlog(ERROR, "Server %s not found. Aborting!", short_server_name.data());
     return SERVER_NOT_LOADED;
   }
 
@@ -258,31 +303,27 @@ int rucio_get_auth_token_x509(const std::string& short_server_name, uid_t uid, p
 
   auto token_info = get_server_token(short_server_name, uid);
 
-  if(not token_info){
+  if(token_info.conn_token == rucio_invalid_token){
     fastlog(ERROR,"Server %s didn't provide token. Aborting!", short_server_name.data());
     return TOKEN_ERROR;
   }
 
-  token_info->conn_token = (strlen(token.data())>0) ? token : rucio_invalid_token;
+  token_info.conn_token = (strlen(token.data())>0) ? token : rucio_invalid_token;
 
   expire_time_string = (strlen(expire_time_string.data())>0) ? expire_time_string : rucio_default_exp;
-  strptime(expire_time_string.data(), "%a, %d %b %Y %H:%M:%S",&token_info->conn_token_exp);
+  strptime(expire_time_string.data(), "%a, %d %b %Y %H:%M:%S",&token_info.conn_token_exp);
   char UTC[] = {'U','T','C'};
-  token_info->conn_token_exp.tm_zone = UTC;
-  token_info->conn_token_exp_epoch = mktime(&token_info->conn_token_exp) - timezone;
+  token_info.conn_token_exp.tm_zone = UTC;
+  token_info.conn_token_exp_epoch = mktime(&token_info.conn_token_exp) - timezone;
 
   return TOKEN_OK;
 }
 
 bool rucio_is_token_valid(const std::string& short_server_name, uid_t uid){
+  
   auto token_info = get_server_token(short_server_name, uid);
 
-  if(not token_info){
-    fastlog(ERROR,"Server %s not found. Aborting!", short_server_name.data());
-    return false;
-  }
-
-  return token_info->conn_token != rucio_invalid_token && difftime(token_info->conn_token_exp_epoch, time(nullptr)) >= 0;
+  return token_info.conn_token != rucio_invalid_token && difftime(token_info.conn_token_exp_epoch, time(nullptr)) >= 0;
 }
 
 const std::vector<std::string>& rucio_list_servers(){
@@ -306,14 +347,14 @@ std::vector<std::string> rucio_list_scopes(const std::string& short_server_name,
     auto conn_params = get_server_params(short_server_name);
     auto token_info = get_server_token(short_server_name, uid);
 
-    if (not token_info || not conn_params) {
+    if (not conn_params) {
       fastlog(ERROR,"Server %s not found. Aborting!", short_server_name.data());
       return {};
     }
 
     if (not rucio_is_token_valid(short_server_name, uid)) rucio_get_auth_token(short_server_name, uid, calling_pid, username);
 
-    auto xRucioToken = "X-Rucio-Auth-Token: " + token_info->conn_token;
+    auto xRucioToken = "X-Rucio-Auth-Token: " + token_info.conn_token;
 
     struct curl_slist *headers = nullptr;
 
@@ -348,14 +389,14 @@ curl_slist* get_auth_headers(const std::string& short_server_name, uid_t uid, pi
   auto conn_params = get_server_params(short_server_name);
   auto token_info = get_server_token(short_server_name, uid);
 
-  if(not token_info || not conn_params){
+  if(not conn_params){
     fastlog(ERROR,"Server %s not found. Aborting!", short_server_name.data());
     return nullptr;
   }
 
   if(not rucio_is_token_valid(short_server_name, uid)) rucio_get_auth_token(short_server_name, uid, calling_pid, username);
 
-  auto xRucioToken = "X-Rucio-Auth-Token: "+token_info->conn_token;
+  auto xRucioToken = "X-Rucio-Auth-Token: "+token_info.conn_token;
 
   struct curl_slist *headers = nullptr;
 

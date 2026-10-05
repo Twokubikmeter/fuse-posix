@@ -18,19 +18,19 @@ void test_server_connection(std::string server_short_name, uid_t uid, pid_t call
          "Testing server %s\n"
          "--------------------------------------------------------------------------------------------------------\n\n",
          server_short_name.data());
-  std::cout<<std::flush;
+         std::cout<<std::flush;
 
   {
     rucio_get_auth_token(server_short_name, uid, calling_pid, username);
 
     auto token = get_server_token(server_short_name, uid);
 
-    fastlog(INFO, "Token Received: %s", token->conn_token.data());
+    fastlog(INFO, "Token Received: %s", token.conn_token.data());
 
     if (not rucio_is_token_valid(server_short_name, uid)) {
       fastlog(ERROR, "Token Expired");
     } else {
-      fastlog(INFO, "Token will expire in %.2f hours", difftime(token->conn_token_exp_epoch, time(nullptr))/3600);
+      fastlog(INFO, "Token will expire in %.2f hours", difftime(token.conn_token_exp_epoch, time(nullptr))/3600);
     }
   }
 }

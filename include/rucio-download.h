@@ -99,8 +99,11 @@ rucio_download_info* rucio_download_wrapper(rucio_download_info& info){
     fastlog(ERROR, "Server %s not found. Aborting!", info.fserver_name.data());
     info.freturn_code = SERVER_NOT_FOUND;
     return &info;
-  } else {
-    if (info.fattempt < MAX_ATTEMPTS and info.freturn_code != SETTINGS_NOT_FOUND) {
+  } 
+  else 
+  {
+    if (info.fattempt < MAX_ATTEMPTS and info.freturn_code != SETTINGS_NOT_FOUND) 
+    {
       info.fattempt++;
       pthread_t child;
       std::string scopename = info.scopename();

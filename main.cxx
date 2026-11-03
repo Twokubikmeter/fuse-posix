@@ -17,6 +17,31 @@ Authors:
 static struct fuse_operations operations = {0};
 using namespace fastlog;
 
+void parse_fuse_configuration(std::string ruciofs_settings_root){
+  std::ifstream settings_file;
+  settings_file.open(ruciofs_settings_root + "/fuse.cfg");
+  std::string line;
+  while (getline(settings_file, line)) 
+  {
+    if (line.rfind("read_backend", 0) == 0) 
+    {
+      size_t pos = line.find(':');
+      std::string value = line.substr(pos + 1);
+      
+      fastlog(INFO, "Setting fuse read backend to %s", value.data());
+      if (value == "asynchronous download") {
+        operations.read = rucio_read;
+      } else if (value == "synchronous download") {
+        operations.read = rucio_read_sync;
+      } else {
+        fastlog(ERROR, "Unknown fuse read backend: %s. Using default asynchronous download.", value.data());
+        operations.read = rucio_read;
+      }
+    }
+  }
+  settings_file.close();
+}
+
 int main( int argc, char *argv[] )
 {
   operations.getattr = rucio_getattr;
@@ -45,20 +70,23 @@ int main( int argc, char *argv[] )
     configOpt = std::find(argvect.begin(),argvect.end(),"--config");
   }
 
+  std::string ruciofs_settings_root;
   if(configOpt != argvect.end()) {
     parse_settings_cfg(uid, calling_pid, username, *(configOpt+1));
     fastlog(INFO, "Using custom settings location: %s", (configOpt+1)->data());
   } else {
-    parse_settings_cfg(uid, calling_pid, username);
-
-    std::string ruciofs_settings_root = "./rucio-settings";
+    ruciofs_settings_root = "./rucio-settings";
     if(getenv("RUCIOFS_SETTINGS_FILES_ROOT") != NULL){
       ruciofs_settings_root = getenv("RUCIOFS_SETTINGS_FILES_ROOT");
       fastlog(INFO, "Using env RUCIOFS_SETTINGS_FILES_ROOT settings location: %s", ruciofs_settings_root.data());
     } else {
       fastlog(INFO, "Using default settings location: %s", ruciofs_settings_root.data());
     }
+    parse_settings_cfg(uid, calling_pid, username, ruciofs_settings_root);
   }
+
+  parse_fuse_configuration(ruciofs_settings_root);
+
 
   auto fOpt = std::find(argvect.begin(),argvect.end(),"-f");
 

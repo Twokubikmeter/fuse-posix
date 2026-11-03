@@ -211,18 +211,16 @@ static int rucio_readdir(const char *path, void *buffer, fuse_fill_dir_t filler,
 
 std::mutex downloadmutex;
 
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-// This method is called when a file entity is opened
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-static int rucio_read(const char *path, char *buffer, size_t size, off_t offset, struct fuse_file_info *fi)
+int rucio_read_sync(const char *path, char *buffer, size_t size, off_t offset, struct fuse_file_info *fi)
 {
-  fastlog(DEBUG,"Handling this path: %s in rucio_read", path);
+ fastlog(DEBUG,"Handling this path: %s in rucio_read", path);
   struct fuse_context *ctx = fuse_get_context();
   uid_t uid = ctx->uid;
   pid_t calling_pid = ctx->pid;
   std::string username = getpwuid(uid)->pw_name;
   std::cout << "call from " << username  << "(" << uid << ")"  << calling_pid <<" in rucio_read" << std::endl; // TODO: Remove
-  if ( !is_root_path(path) ) {
+  if ( !is_root_path(path) ) 
+  {
     auto authenticationResult = authenticate_user(path, uid, calling_pid, username);
     if (authenticationResult != TOKEN_OK)
     {
@@ -233,6 +231,88 @@ static int rucio_read(const char *path, char *buffer, size_t size, off_t offset,
 
   fastlog(INFO, "line five"); // TODO: Remove
   
+  // If path is not a directory hendle the file
+  if(not is_server_mountpoint(path) and not is_main_scope(path) and not rucio_is_container(path, uid, calling_pid, username)){
+    std::scoped_lock lock(downloadmutex);
+    auto server_name = extract_server_name(path);
+    auto did = get_did(path);
+    std::string cache_root = rucio_cache_path + "/" + server_name + "/" + extract_scope(path);
+    std::string cache_path = cache_root + "/" + extract_name(path);
+
+    // Check if file has been downloaded already and cached
+    if(not rucio_download_cache.is_cached(cache_path)) {
+      auto ctx = fuse_get_context();
+      // Check if file has previously been downlaoded
+      if (std::filesystem::exists(cache_path)) {
+        FILE* file = std::fopen(cache_path.c_str(), "rb");
+        rucio_download_cache.add_file(cache_path, file);
+      } // If file is downloading avoid enqueue-ing it again
+      else {
+        //  make sure the user authentication did not timeout during wait
+        auto authenticationResult = authenticate_user(path, uid, calling_pid, username);
+        if (authenticationResult != TOKEN_OK)
+        {
+          fastlog(DEBUG, "returning from rucio_read");
+          return -EACCES;
+        }
+        rucio_download_info* download_info = new rucio_download_info(did, path, uid, calling_pid, username);
+        download_info = rucio_download_wrapper(*download_info);
+        // Notify the file is not there (yet)
+        if (download_info->fdownloaded) {
+          FILE* file = std::fopen(cache_path.c_str(), "rb");
+          rucio_download_cache.add_file(cache_path, file);
+        }
+        else
+        {
+          fastlog(ERROR, "download failed for file %s", did.c_str());
+          fastlog(DEBUG, "returning from rucio_read");
+          return -EIO;
+        }
+      }
+    }
+    // Getting the file from cache and retrieving its size
+    FILE* file = rucio_download_cache.get_file(cache_path);
+    off_t file_size = rucio_get_size(path, uid, calling_pid, username);
+
+    fastlog(INFO, "line nine"); // TODO: Remove
+    // Avoid going over end of file
+    if (offset > file_size)
+    {
+      fastlog(DEBUG, "returning from rucio_read");
+      return 0;
+    }
+
+    fastlog(INFO, "line ten"); // TODO: Remove
+    // Apply offset to file and fread into buffer the requested number of bytes
+    fseeko(file, offset, SEEK_SET);
+    fread(buffer, sizeof(char), size, file);
+    fastlog(DEBUG, "returning from rucio_read");
+    return std::min(size , (size_t)(file_size - offset));
+  }
+  fastlog(DEBUG, "returning from rucio_read");
+  return -1;
+}
+
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+// This method is called when a file entity is opened
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+static int rucio_read(const char *path, char *buffer, size_t size, off_t offset, struct fuse_file_info *fi)
+{
+  fastlog(DEBUG,"Handling this path: %s in rucio_read", path);
+  struct fuse_context *ctx = fuse_get_context();
+  uid_t uid = ctx->uid;
+  pid_t calling_pid = ctx->pid;
+  std::string username = getpwuid(uid)->pw_name;
+  if ( !is_root_path(path) ) {
+    auto authenticationResult = authenticate_user(path, uid, calling_pid, username);
+    if (authenticationResult != TOKEN_OK)
+    {
+      fastlog(DEBUG, "returning from rucio_read");
+      return -EACCES;
+    }
+  }
+
   // If path is not a directory hendle the file
   if(not is_server_mountpoint(path) and not is_main_scope(path) and not rucio_is_container(path, uid, calling_pid, username)){
     std::scoped_lock lock(downloadmutex);
@@ -278,7 +358,6 @@ static int rucio_read(const char *path, char *buffer, size_t size, off_t offset,
     FILE* file = rucio_download_cache.get_file(cache_path);
     off_t file_size = rucio_get_size(path, uid, calling_pid, username);
 
-    fastlog(INFO, "line nine"); // TODO: Remove
     // Avoid going over end of file
     if (offset > file_size)
     {
@@ -286,7 +365,6 @@ static int rucio_read(const char *path, char *buffer, size_t size, off_t offset,
       return 0;
     }
 
-    fastlog(INFO, "line ten"); // TODO: Remove
     // Apply offset to file and fread into buffer the requested number of bytes
     fseeko(file, offset, SEEK_SET);
     fread(buffer, sizeof(char), size, file);

@@ -181,10 +181,6 @@ using namespace fastlog;
 // Method to parse and validate all the .cfg files found in the RUCIOFS_SETTINGS_FILES_ROOT folder
 void parse_settings_cfg(uid_t uid, pid_t calling_pid, std::string username, std::string ruciofs_settings_root){
 
-  if(getenv("RUCIOFS_SETTINGS_FILES_ROOT") != NULL){
-    ruciofs_settings_root = getenv("RUCIOFS_SETTINGS_FILES_ROOT");
-  }
-
   fastlog(INFO,"Settings files contained at: %s", ruciofs_settings_root.data());
 
   struct dirent *inode = nullptr;

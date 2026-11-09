@@ -238,7 +238,7 @@ void structurize_did(const std::string& did_str, std::vector<rucio_did>& target)
       }
       else
       {
-        did.size = std::atoi(mapped_did["bytes"].data());
+        did.size = std::stoll(mapped_did["bytes"].data());
       }
     } else if (mapped_did["type"] == "CONTAINER") {
       did.type = rucio_data_type::rucio_container;

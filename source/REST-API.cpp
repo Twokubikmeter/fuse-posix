@@ -446,6 +446,7 @@ std::vector<rucio_did> rucio_list_dids(const std::string& scope, const std::stri
 
     for(const auto& did : dids){
       is_container_cache.set_value(short_server_name+scope+did.name, did.type != rucio_data_type::rucio_file);
+      fastlog(DEBUG, "Did %s size is %ld", did.name.data(), did.size);
       file_size_cache.set_value(short_server_name+scope+did.name, did.size);
     }
 
@@ -501,6 +502,7 @@ std::vector<rucio_did> rucio_list_container_dids(const std::string& scope, const
 
     for(const auto& did : dids){
       is_container_cache.set_value(short_server_name+scope+did.name, did.type != rucio_data_type::rucio_file);
+      fastlog(DEBUG, "Did %s size is %ld", did.name.data(), did.size);
       file_size_cache.set_value(short_server_name+scope+did.name, did.size);
       //fastlog(DEBUG,"%s:%s:%s -> %s",short_server_name.data(), scope.data(), did.name.data(), // TODO: Remove
       //        (is_container_cache[short_server_name+scope+did.name])?"true":"false"); // TODO: Remove
@@ -627,7 +629,7 @@ off_t rucio_get_size(const std::string& path, uid_t uid, pid_t calling_pid, std:
       auto pos2 = payload.find(',', pos + rucio_bytes_metadata_length - 1);
       auto size_bytes = payload.substr(pos + rucio_bytes_metadata_length, pos2 - pos - rucio_bytes_metadata_length);
       fastlog(INFO, "File size is %s", size_bytes.data());
-      int size_i = 0;
+      long long size_i = 0;
       try {
         size_i = std::stoll(size_bytes);
       } catch (...){

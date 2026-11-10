@@ -151,3 +151,71 @@ export RUCIOFS_SETTINGS_FILES_ROOT=/[path]/fuse_rucio_cfgs/
 
 * This has been tested on CentOS7, ~~Mac OS X Mojave 10.14.6~~, and Ubuntu 18.04 LTS.
 * Mac OS X special files created by the OS FS service generate a lot of issues which should be dealt with and prevent the Fuse module from correct mounting under Mac.
+
+## ET installation instructions
+
+$ sudo dnf install -y cmake fuse fuse-devel curl-devel gcc-c++ git nlohmann-json-devel
+
+Edit the file /etc/fuse.conf and make sure that the option 'user_allow_other' is set (if the option exists but is commented out, then just uncomment it).
+
+$ sudo groupadd fuse
+
+$ groups $USER | grep fuse || sudo usermod -aG fuse $USER
+
+$ sudo mkdir /ruciofs
+
+$ sudo chown $USER:fuse /ruciofs
+
+$ sudo mkdir /ruciofs-cache
+
+$ python -m venv --system-site-packages RucioFS-dev-env
+
+$ cd RucioFS-dev-env
+
+$ source bin/activate
+
+(RucioFS-dev-env) $ pip install --upgrade pip
+
+(RucioFS-dev-env) $ pip install rucio-clients==39.2.0
+
+(RucioFS-dev-env) $ git clone https://gitlab.et-gw.eu/eib/div1/oscars/madden/ruciofs.git rucioFS
+
+(RucioFS-dev-env) $ cd rucioFS
+
+(RucioFS-dev-env) $ ./build.sh
+
+(RucioFS-dev-env) $ rm rucio-settings/*
+
+Create the rucio client config file in ./rucio-settings/ET.cfg with the following content:
+
+[client]
+rucio_host = https://et-rucio-server.to.infn.it:443
+auth_host = https://et-rucio-server.to.infn.it:443
+auth_type = oidc
+oidc_issuer = et-indigo-iam
+oidc_audience = rucio
+oidc_scope = openid profile storage.modify:/ storage.read:/
+oidc_polling = true
+request_retries = 3
+ca_cert = /etc/grid-security/ca.pem 
+
+Create the rucio client config file in ./rucio-settings/CE.cfg with the following content:
+
+[client]
+rucio_host = https://et-rucio-server.to.infn.it:8443
+auth_host = https://et-rucio-server.to.infn.it:8443
+auth_type = oidc
+oidc_issuer = et-indigo-iam
+request_retries = 3
+ca_cert = /etc/grid-security/ca.pem 
+
+Create the fuse config file in ./rucio-settings/fuse.cfg with the following content:
+read_backend:synchronous download
+
+(RucioFS-dev-env) $ ./cmake-build-debug/bin/rucio-fuse-main
+
+or in a multi user environment 
+$ sudo -i
+$ source <path to RucioFS-dev-env>/bin/activate
+(RucioFS-dev-env) $ cd <path to rucioFS>
+(RucioFS-dev-env) $ ./cmake-build-debug/bin/rucio-fuse-main

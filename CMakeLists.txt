@@ -49,6 +49,16 @@ include_directories(include
                     submodules/warpdrive/include
                     )
 
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(GFAL2 REQUIRED gfal2)
+
+add_library(gfal-download
+        include/gfal-download.h
+        source/gfal-download.cpp
+        )
+target_include_directories(gfal-download PUBLIC ${GFAL2_INCLUDE_DIRS})
+target_link_libraries(gfal-download PUBLIC ${GFAL2_LIBRARIES})
+
 add_library(globals
         include/globals.h
         source/globals.cpp

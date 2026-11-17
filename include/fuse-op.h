@@ -32,6 +32,8 @@ Authors:
 #include "download-pipeline.h"
 #include <errno.h>
 
+#include <gfal-download.h>
+
 using namespace fastlog;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -227,6 +229,9 @@ int rucio_read_sync(const char *path, char *buffer, size_t size, off_t offset, s
       fastlog(DEBUG, "returning from rucio_read");
       return -EACCES;
     }
+    // TODO: Remove this block, it is just for testing
+    auto davspath = rucio_get_replicas_metalinks(path, uid, calling_pid, username);
+    fastlog(DEBUG, "davspath is %s", davspath[0].data());
   }
 
   fastlog(INFO, "line five"); // TODO: Remove
@@ -273,6 +278,7 @@ int rucio_read_sync(const char *path, char *buffer, size_t size, off_t offset, s
     // Getting the file from cache and retrieving its size
     FILE* file = rucio_download_cache.get_file(cache_path);
     off_t file_size = rucio_get_size(path, uid, calling_pid, username);
+    fastlog(DEBUG, "filesize is %ld and offset is %ld", file_size, offset);
 
     fastlog(INFO, "line nine"); // TODO: Remove
     // Avoid going over end of file
@@ -313,9 +319,10 @@ static int rucio_read(const char *path, char *buffer, size_t size, off_t offset,
     }
   }
 
+  
   // If path is not a directory hendle the file
-  if(not is_server_mountpoint(path) and not is_main_scope(path) and not rucio_is_container(path, uid, calling_pid, username)){
-    std::scoped_lock lock(downloadmutex);
+  if(not is_server_mountpoint(path) and not is_main_scope(path) and not rucio_is_container(path, uid, calling_pid, username))
+  {
     auto server_name = extract_server_name(path);
     auto did = get_did(path);
     std::string cache_root = rucio_cache_path + "/" + server_name + "/" + extract_scope(path);
@@ -382,6 +389,139 @@ static int rucio_release(const char *path, struct fuse_file_info *fi)
   std::string cache_root = rucio_cache_path + "/" + server_name + "/" + extract_scope(path);
   std::string cache_path = cache_root + "/" + extract_name(path);
   rucio_download_cache.cache.erase(cache_path);
+  return 0;
+}
+
+thread_safe_unordered_map<std::string, std::pair<std::mutex*, gfal_connection>> open_connections;
+std::mutex stream_setup_mutex;
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+// This method is called when a file entity is opened
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+static int streaming_read(const char *path, char *buffer, size_t size, off_t offset, struct fuse_file_info *fi)
+{
+  fastlog(DEBUG,"Handling this path: %s in rucio_read", path);
+  struct fuse_context *ctx = fuse_get_context();
+  uid_t uid = ctx->uid;
+  pid_t calling_pid = ctx->pid;
+  std::string username = getpwuid(uid)->pw_name;
+  if ( !is_root_path(path) ) {
+    auto authenticationResult = authenticate_user(path, uid, calling_pid, username);
+    if (authenticationResult != TOKEN_OK)
+    {
+      fastlog(DEBUG, "returning from streaming_read");
+      return -EACCES;
+    }
+  }
+
+  // If path is not a directory hendle the file
+  if(not is_server_mountpoint(path) and not is_main_scope(path) and not rucio_is_container(path, uid, calling_pid, username))
+  {
+    stream_setup_mutex.lock();
+    gfal_connection connection;
+    try
+    {
+      if (open_connections.find(path) == open_connections.end())
+      {
+        auto davspaths = rucio_get_replicas_metalinks(path, uid, calling_pid, username);
+        auto davspath = davspaths[0];
+        fastlog(DEBUG, "davspath is %s", davspaths[0].data());
+        
+        if (!open_connection(connection, davspath.c_str(),
+                             get_server_token(extract_server_name(path), uid).conn_token.c_str()))
+        {
+          fastlog(ERROR, "Failed to open connection for %s", path);
+          stream_setup_mutex.unlock();
+          return -EIO;
+        }
+        open_connections[path] = std::make_pair(new std::mutex(), connection);
+      }
+      connection = open_connections[path].second;
+      open_connections[path].first->lock();
+      stream_setup_mutex.unlock();
+    }
+    catch (const std::exception& e)
+    {
+      fastlog(ERROR, "Exception during connection setup for %s: %s", path, e.what());
+      stream_setup_mutex.unlock();
+      return -EIO;
+    }
+    
+    try
+    {
+      /* code */
+      off_t file_size = rucio_get_size(path, uid, calling_pid, username);
+
+      // Avoid going over end of file
+      if (offset > file_size)
+      {
+        fastlog(DEBUG, "returning from rucio_read");
+        return 0;
+      }
+
+      int result = download(connection, offset, size, buffer);
+      if (result != EXIT_SUCCESS)
+      {
+        fastlog(ERROR, "Download failed for %s", path);
+        stream_setup_mutex.lock();
+        try
+        {
+          close_connection(connection);
+          std::mutex* mtx = open_connections[path].first;
+          open_connections.erase(path);
+          mtx->unlock();
+          delete mtx;
+          stream_setup_mutex.unlock();
+          return -EIO;
+        }
+        catch(const std::exception& e)
+        {
+          stream_setup_mutex.unlock();
+          fastlog(ERROR, "Exception during connection cleanup for %s: %s", path, e.what());
+          return -EIO;
+        }
+        
+      }
+    }
+    catch(const std::exception& e)
+    {
+      open_connections[path].first->unlock();
+      fastlog(ERROR, "Exception during size retrieval for %s: %s", path, e.what());
+    }
+  }
+  fastlog(DEBUG, "returning from rucio_read");
+  return -1;
+}
+
+static int streaming_release(const char *path, struct fuse_file_info *fi)
+{
+  try
+  {
+    fastlog(INFO, "Releasing connection to %s", path);
+    std::scoped_lock lock(stream_setup_mutex);
+    if (open_connections.find(path) != open_connections.end())
+    {
+      std::mutex* mtx = open_connections[path].first;
+      {
+        std::scoped_lock lock2(*mtx);
+        gfal_connection connection = open_connections[path].second;
+      
+        if (!close_connection(connection))
+        {
+          fastlog(ERROR, "Failed to close connection for %s", path);
+        }
+        open_connections.erase(path);
+      }
+      delete mtx;
+    }
+  }
+  catch(const std::exception& e)
+  {
+    fastlog(ERROR, "Exception during connection cleanup for %s: %s", path, e.what());
+    return -EIO;
+  }
+  
+  fastlog(DEBUG, "returning from stream_release");
   return 0;
 }
 

@@ -96,7 +96,7 @@ add_library(rucio-fuse
         source/fuse-op.cpp
         include/download-pipeline.h
         )
-target_link_libraries(rucio-fuse utils rucio-rest-api-wrapper fastlog warpdrive ${FUSE_LIBRARIES})
+target_link_libraries(rucio-fuse utils rucio-rest-api-wrapper fastlog warpdrive gfal-download ${FUSE_LIBRARIES})
 
 add_executable(rucio-fuse-main
         main.cxx)

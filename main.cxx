@@ -29,7 +29,7 @@ void parse_fuse_configuration(std::string ruciofs_settings_root){
       std::string value = line.substr(pos + 1);
       
       fastlog(INFO, "Setting fuse read backend to %s", value.data());
-      if (value == "asynchronous download") '
+      if (value == "asynchronous download") 
       {
         operations.read = rucio_read;
         operations.release = rucio_release;

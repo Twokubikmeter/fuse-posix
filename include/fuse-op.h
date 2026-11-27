@@ -392,106 +392,9 @@ static int rucio_release(const char *path, struct fuse_file_info *fi)
   return 0;
 }
 
-thread_safe_unordered_map<std::string, std::pair<std::mutex*, gfal_connection>> open_connections;
+std::map<std::string, std::pair<std::mutex*, std::pair<gfal_connection, off_t>>> open_connections;
 std::mutex stream_setup_mutex;
 
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-// This method is called when a file entity is opened
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-static int streaming_read(const char *path, char *buffer, size_t size, off_t offset, struct fuse_file_info *fi)
-{
-  fastlog(DEBUG,"Handling this path: %s in rucio_read", path);
-  struct fuse_context *ctx = fuse_get_context();
-  uid_t uid = ctx->uid;
-  pid_t calling_pid = ctx->pid;
-  std::string username = getpwuid(uid)->pw_name;
-  if ( !is_root_path(path) ) {
-    auto authenticationResult = authenticate_user(path, uid, calling_pid, username);
-    if (authenticationResult != TOKEN_OK)
-    {
-      fastlog(DEBUG, "returning from streaming_read");
-      return -EACCES;
-    }
-  }
-
-  // If path is not a directory hendle the file
-  if(not is_server_mountpoint(path) and not is_main_scope(path) and not rucio_is_container(path, uid, calling_pid, username))
-  {
-    stream_setup_mutex.lock();
-    gfal_connection connection;
-    try
-    {
-      if (open_connections.find(path) == open_connections.end())
-      {
-        auto davspaths = rucio_get_replicas_metalinks(path, uid, calling_pid, username);
-        auto davspath = davspaths[0];
-        fastlog(DEBUG, "davspath is %s", davspaths[0].data());
-        
-        if (!open_connection(connection, davspath.c_str(),
-                             get_server_token(extract_server_name(path), uid).conn_token.c_str()))
-        {
-          fastlog(ERROR, "Failed to open connection for %s", path);
-          stream_setup_mutex.unlock();
-          return -EIO;
-        }
-        open_connections[path] = std::make_pair(new std::mutex(), connection);
-      }
-      connection = open_connections[path].second;
-      open_connections[path].first->lock();
-      stream_setup_mutex.unlock();
-    }
-    catch (const std::exception& e)
-    {
-      fastlog(ERROR, "Exception during connection setup for %s: %s", path, e.what());
-      stream_setup_mutex.unlock();
-      return -EIO;
-    }
-    
-    try
-    {
-      /* code */
-      off_t file_size = rucio_get_size(path, uid, calling_pid, username);
-
-      // Avoid going over end of file
-      if (offset > file_size)
-      {
-        fastlog(DEBUG, "returning from rucio_read");
-        return 0;
-      }
-
-      int result = download(connection, offset, size, buffer);
-      if (result != EXIT_SUCCESS)
-      {
-        fastlog(ERROR, "Download failed for %s", path);
-        stream_setup_mutex.lock();
-        try
-        {
-          close_connection(connection);
-          std::mutex* mtx = open_connections[path].first;
-          open_connections.erase(path);
-          mtx->unlock();
-          delete mtx;
-          stream_setup_mutex.unlock();
-          return -EIO;
-        }
-        catch(const std::exception& e)
-        {
-          stream_setup_mutex.unlock();
-          fastlog(ERROR, "Exception during connection cleanup for %s: %s", path, e.what());
-          return -EIO;
-        }
-        
-      }
-    }
-    catch(const std::exception& e)
-    {
-      open_connections[path].first->unlock();
-      fastlog(ERROR, "Exception during size retrieval for %s: %s", path, e.what());
-    }
-  }
-  fastlog(DEBUG, "returning from rucio_read");
-  return -1;
-}
 
 static int streaming_release(const char *path, struct fuse_file_info *fi)
 {
@@ -504,7 +407,7 @@ static int streaming_release(const char *path, struct fuse_file_info *fi)
       std::mutex* mtx = open_connections[path].first;
       {
         std::scoped_lock lock2(*mtx);
-        gfal_connection connection = open_connections[path].second;
+        gfal_connection connection = open_connections[path].second.first;
       
         if (!close_connection(connection))
         {
@@ -523,6 +426,116 @@ static int streaming_release(const char *path, struct fuse_file_info *fi)
   
   fastlog(DEBUG, "returning from stream_release");
   return 0;
+}
+
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+// This method is called when a file entity is opened
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+static int streaming_read(const char *path, char *buffer, size_t size, off_t offset, struct fuse_file_info *fi)
+{
+  fastlog(DEBUG,"Handling this path: %s in streaming_read", path);
+  struct fuse_context *ctx = fuse_get_context();
+  uid_t uid = ctx->uid;
+  pid_t calling_pid = ctx->pid;
+  std::string username = getpwuid(uid)->pw_name;
+  if ( !is_root_path(path) ) {
+    auto authenticationResult = authenticate_user(path, uid, calling_pid, username);
+    if (authenticationResult != TOKEN_OK)
+    {
+      fastlog(DEBUG, "returning from streaming_read");
+      return -EACCES;
+    }
+  }
+
+  // If path is not a directory hendle the file
+  if(not is_server_mountpoint(path) and not is_main_scope(path) and not rucio_is_container(path, uid, calling_pid, username))
+  {
+    fastlog(DEBUG, "locking stream_setup_mutex 1"); // TODO: Remove
+    stream_setup_mutex.lock();
+    gfal_connection connection;
+    off_t current_offset;
+    std::mutex* mtx;
+    try
+    {
+      if (open_connections.find(path) == open_connections.end())
+      {
+        auto davspaths = rucio_get_replicas_metalinks(path, uid, calling_pid, username);
+        auto davspath = davspaths[0];
+        fastlog(INFO, "downloading from %s", davspaths[0].data());
+        
+        if (!open_connection(connection, davspath.c_str(),
+                             get_server_token(extract_server_name(path), uid).conn_token.c_str()))
+        {
+          fastlog(ERROR, "Failed to open connection for %s", path);
+          fastlog(DEBUG, "unlocking stream_setup_mutex 1.1"); // TODO: Remove
+          stream_setup_mutex.unlock();
+          return -EIO;
+        }
+        open_connections.emplace(path, std::make_pair(new std::mutex(), std::make_pair(connection, 0)));
+      }
+      fastlog(DEBUG, "locking file mutex 1"); // TODO: Remove
+      mtx = open_connections[path].first;
+      mtx->lock();
+      connection = open_connections[path].second.first;
+      current_offset = open_connections[path].second.second;
+      open_connections[path].second.second = offset + size;
+      fastlog(DEBUG, "unlocking stream_setup_mutex 1.3"); // TODO: Remove
+      stream_setup_mutex.unlock();
+    }
+    catch (const std::exception& e)
+    {
+      fastlog(DEBUG, "unlocking stream_setup_mutex 1.2"); // TODO: Remove
+      stream_setup_mutex.unlock();
+      fastlog(ERROR, "Exception during connection setup for %s: %s", path, e.what());
+      streaming_release(path, fi);
+      return -EIO;
+    }
+    
+    try
+    {
+      /* code */
+      off_t file_size = rucio_get_size(path, uid, calling_pid, username);
+
+      // Avoid going over end of file
+      if (offset > file_size)
+      {
+        fastlog(DEBUG, "past end of file, returning from streaming_read");
+        return 0;
+      }
+
+      fastlog(DEBUG, "file_size is %ld, reading %ld at offset %ld", file_size,  size, offset);
+      int result;
+      if (current_offset == offset)
+      {
+        result = download(connection, -1, std::min(size , (size_t)(file_size - offset)), buffer);
+      }
+      else
+      {
+        result = download(connection, offset, std::min(size , (size_t)(file_size - offset)), buffer);
+      }
+      if (result != EXIT_SUCCESS)
+      {
+        fastlog(ERROR, "Download failed for %s", path);
+        fastlog(DEBUG, "unlocking file mutex 1.1"); // TODO: Remove
+        mtx->unlock();
+        streaming_release(path, fi);
+        return -EIO;
+      }
+      fastlog(DEBUG, "unlocking file mutex 1.3"); // TODO: Remove
+      mtx->unlock();
+      fastlog(DEBUG, "returning from streaming_read");
+      return std::min(size , (size_t)(file_size - offset));
+    }
+    catch(const std::exception& e)
+    {
+      fastlog(DEBUG, "unlocking file mutex 1.2"); // TODO: Remove
+      mtx->unlock();
+      fastlog(ERROR, "Exception during reading of for %s: %s", path, e.what());
+      streaming_release(path, fi);
+      return -EIO;
+    }
+  }
 }
 
 

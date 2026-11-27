@@ -78,13 +78,16 @@ bool open_connection(gfal_connection& connection, const char* url, const char* t
     return true;
 }
 
-int download(gfal_connection& connection, int offset, std::size_t size, char* buffer)
+int download(gfal_connection& connection, off_t offset, std::size_t size, char* buffer)
 {
     GError* error = nullptr;
-    off_t new_pos = gfal2_lseek(connection.context, connection.fd, offset, SEEK_SET, &error);
-    if (new_pos == static_cast<off_t>(-1) || error) {
-        report_error("Could not seek in file", error);
-        return EXIT_FAILURE;
+    if(offset < 0)
+    {
+        /*off_t new_pos = gfal2_lseek(connection.context, connection.fd, offset, SEEK_SET, &error);
+        if (new_pos == static_cast<off_t>(-1) || error) {
+            report_error("Could not seek in file", error);
+            return EXIT_FAILURE;
+        }*/
     }
 
     ssize_t bytes_read = gfal2_read(connection.context, connection.fd, buffer, size, &error);
@@ -93,16 +96,7 @@ int download(gfal_connection& connection, int offset, std::size_t size, char* bu
         return EXIT_FAILURE;
     }
 
-    fastlog(DEBUG, "Lyckades läsa %zd bytes från position %d utan att ladda ner hela filen!", bytes_read, offset);
-    fastlog(DEBUG, "Value: %.*s", static_cast<int>(std::min<ssize_t>(bytes_read, 80)),
-           static_cast<const char*>(buffer));
-    std::cout << "Value: ";
-    for (ssize_t i = 0; i < std::min<ssize_t>(bytes_read, 20); ++i) {
-        std::cout << static_cast<int>(static_cast<unsigned char>(
-                         static_cast<const char*>(buffer)[i]))
-                  << " ";
-    }
-    std::cout << std::endl;
-
+    fastlog(DEBUG, "Read %zd bytes from position %d ", bytes_read, offset);
+    
     return EXIT_SUCCESS;
 }

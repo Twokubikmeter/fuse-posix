@@ -46,8 +46,9 @@ void parse_fuse_configuration(std::string ruciofs_settings_root){
       } 
       else 
       {
-        fastlog(ERROR, "Unknown fuse read backend: %s. Using default asynchronous download.", value.data());
-        operations.read = rucio_read;
+        fastlog(ERROR, "Unknown fuse read backend: %s. Using default streaming download.", value.data());
+        operations.read = streaming_read;
+        operations.release = streaming_release;
       }
     }
   }

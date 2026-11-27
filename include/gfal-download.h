@@ -13,7 +13,7 @@ struct gfal_connection {
 
 
 
-int download(gfal_connection& connection, int offset, std::size_t size, char* buffer);
+int download(gfal_connection& connection, off_t offset, std::size_t size, char* buffer);
 bool close_connection(gfal_connection& connection);
 bool open_connection(gfal_connection& connection, const char* url, const char* token);
 
